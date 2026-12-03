@@ -1,0 +1,6 @@
+{
+  "name": "VISION FABRIC AI",
+  "description": "Sistema industrial de inspeção visual automatizada de materiais contínuos com visão computacional e redes neurais locais (v0.1.0).",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

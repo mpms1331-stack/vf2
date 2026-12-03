@@ -1,0 +1,23 @@
+{
+  "camera_index": 0,
+  "camera_width": 1280,
+  "camera_height": 720,
+  "camera_fps": 30,
+  "confidence_threshold": 0.45,
+  "consecutive_frames": 3,
+  "dedup_cooldown_sec": 4.0,
+  "roi_enabled": true,
+  "roi_x": 0.1,
+  "roi_y": 0.1,
+  "roi_w": 0.8,
+  "roi_h": 0.8,
+  "active_model_path": "/tmp/vfai_v020_test_fch6tqz8/gen1.pt",
+  "simulate_pause_signal": true,
+  "plc_protocol": "SIMULATED",
+  "plc_host": "192.168.0.10",
+  "plc_port": 502,
+  "validation_mode": "notification",
+  "observer_enabled": false,
+  "observer_sample_every_n": 5,
+  "high_conf_audit_rate": 0.05
+}
