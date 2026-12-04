@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 APP_NAME = "VISION FABRIC AI"
-APP_VERSION = "2.1.0"
-APP_RELEASE_NAME = "VISUAL UPGRADE"
-APP_SUBTITLE = "Inspeção Visual Industrial com Aprendizado Contínuo Supervisionado"
+APP_VERSION = "2.2.0"
+APP_RELEASE_NAME = "TWO-CLASS INSPECTION"
+APP_SUBTITLE = "Inspeção Visual Industrial de Duas Classes (Normal, Rasgo e Deformação)"
 
 # Diretórios raiz do projeto (compatível com execução direta e PyInstaller)
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,12 +25,8 @@ LEARNING_DB_DIR = BASE_DIR / "LEARNING_DATABASE"
 
 LEARNING_FOLDERS: Dict[str, str] = {
     "Normal": "NORMAL",
-    "Mancha": "MANCHA",
     "Rasgo": "RASGO",
-    "Furo": "FURO",
-    "Risco": "RISCO",
     "Deformação": "DEFORMACAO",
-    "Outro defeito": "OUTROS",
     "PENDING_REVIEW": "PENDING_REVIEW",
     "REJECTED_PREDICTIONS": "REJECTED_PREDICTIONS",
 }
@@ -38,9 +34,11 @@ LEARNING_FOLDERS: Dict[str, str] = {
 SETTINGS_FILE = CONFIG_DIR / "settings.json"
 DB_FILE = DATABASE_DIR / "vision_fabric.db"
 
-# Categorias iniciais (ID 0 reservado para Normal; IDs 1..6 representam classes de defeito)
-# Para treinamento YOLO de detecção de defeitos, apenas classes de defeito recebem caixas:
-# yolo_class_id: 0=Mancha, 1=Rasgo, 2=Furo, 3=Risco, 4=Deformação, 5=Outro defeito
+# v2.2.0 — Inspeção exclusiva de duas classes de defeito + estado Normal de referência
+# IDs internos preservados para compatibilidade não-destrutiva com bancos históricos:
+#   id=1 -> 000 Normal (yolo_class_id=None)
+#   id=3 -> 001 Rasgo (yolo_class_id=0)
+#   id=6 -> 002 Deformação (yolo_class_id=1)
 CATEGORIES: List[Dict] = [
     {
         "id": 1,
@@ -53,76 +51,35 @@ CATEGORIES: List[Dict] = [
         "bgr_color": (129, 185, 16),
     },
     {
-        "id": 2,
-        "name": "Mancha",
-        "is_defect": True,
-        "yolo_class_id": 0,
-        "pause_code": "001",
-        "pause_description": "Mancha identificada",
-        "hex_color": "#F59E0B",
-        "bgr_color": (11, 158, 245),
-    },
-    {
         "id": 3,
         "name": "Rasgo",
         "is_defect": True,
-        "yolo_class_id": 1,
-        "pause_code": "002",
+        "yolo_class_id": 0,
+        "pause_code": "001",
         "pause_description": "Rasgo identificado",
         "hex_color": "#EF4444",
         "bgr_color": (68, 68, 239),
     },
     {
-        "id": 4,
-        "name": "Furo",
-        "is_defect": True,
-        "yolo_class_id": 2,
-        "pause_code": "004",
-        "pause_description": "Furo identificado",
-        "hex_color": "#EC4899",
-        "bgr_color": (153, 72, 236),
-    },
-    {
-        "id": 5,
-        "name": "Risco",
-        "is_defect": True,
-        "yolo_class_id": 3,
-        "pause_code": "003",
-        "pause_description": "Risco identificado",
-        "hex_color": "#38BDF8",
-        "bgr_color": (248, 189, 56),
-    },
-    {
         "id": 6,
         "name": "Deformação",
         "is_defect": True,
-        "yolo_class_id": 4,
-        "pause_code": "005",
+        "yolo_class_id": 1,
+        "pause_code": "002",
         "pause_description": "Deformação identificada",
         "hex_color": "#A855F7",
         "bgr_color": (247, 85, 168),
     },
-    {
-        "id": 7,
-        "name": "Outro defeito",
-        "is_defect": True,
-        "yolo_class_id": 5,
-        "pause_code": "999",
-        "pause_description": "Defeito não classificado",
-        "hex_color": "#FB923C",
-        "bgr_color": (60, 146, 251),
-    },
 ]
 
-# Códigos de pausa oficiais
+ACTIVE_CATEGORY_IDS = {c["id"] for c in CATEGORIES}
+ACTIVE_CATEGORY_NAMES = {c["name"] for c in CATEGORIES}
+
+# Códigos de pausa oficiais (v2.2.0 — Two-Class Inspection)
 PAUSE_CODES: Dict[str, str] = {
     "000": "Operação normal",
-    "001": "Mancha identificada",
-    "002": "Rasgo identificado",
-    "003": "Risco identificado",
-    "004": "Furo identificado",
-    "005": "Deformação identificada",
-    "999": "Defeito não classificado",
+    "001": "Rasgo identificado",
+    "002": "Deformação identificada",
 }
 
 YOLO_DEFECT_CLASSES: Dict[int, str] = {

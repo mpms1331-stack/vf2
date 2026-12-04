@@ -253,7 +253,7 @@ export const NeuralObserverWorkspace: React.FC<Props> = ({
       const bestDet = [...snapshot.detections].sort((a, b) => b.confidence - a.confidence)[0];
       const matched =
         OFFICIAL_OUTPUT_CLASSES.find((c) => c.systemName === bestDet.categoryName) ||
-        OFFICIAL_OUTPUT_CLASSES[6];
+        OFFICIAL_OUTPUT_CLASSES[0];
       return {
         predictedClass: matched,
         detectionConfidence: bestDet.confidence,
@@ -599,7 +599,7 @@ export const NeuralObserverWorkspace: React.FC<Props> = ({
                   <span>
                     <strong className="text-slate-300 font-medium">Transparência técnica:</strong>{' '}
                     {snapshot
-                      ? 'Intensidade luminosa dos nós e pesos da saída (w2) refletem ativações reais da rede MLP-28×32 agrupadas em 8→6→10→7 nós para leitura visual.'
+                      ? 'Intensidade luminosa dos nós e pesos da saída (w2) refletem ativações reais da rede MLP-28×32 agrupadas em 8→6→10→3 nós para leitura visual (Normal, Rasgo, Deformação).'
                       : 'Sem inferência ativa: estrutura topológica exibida de forma ilustrativa até iniciar a inspeção.'}
                   </span>
                 </div>
@@ -640,10 +640,10 @@ export const NeuralObserverWorkspace: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {/* Todas as 7 classes oficiais (000..999) */}
+                  {/* As 3 classes oficiais v2.2.0 (000 Normal, 001 Rasgo, 002 Deformação) */}
                   <div className="space-y-1.5">
                     <div className="text-[11px] text-slate-400">
-                      Distribuição Softmax por Classe (Ativações de Saída)
+                      Distribuição Softmax por Classe (000 Normal · 001 Rasgo · 002 Deformação)
                     </div>
                     {OFFICIAL_OUTPUT_CLASSES.map((cls) => {
                       const prob = snapshot?.classProbabilities[cls.systemName];

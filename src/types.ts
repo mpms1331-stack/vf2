@@ -19,81 +19,40 @@ export const CATEGORIES: CategoryDef[] = [
     hexColor: '#10B981',
   },
   {
-    id: 2,
-    name: 'Mancha',
-    isDefect: true,
-    yoloClassId: 0,
-    pauseCode: '001',
-    pauseDescription: 'Mancha identificada',
-    hexColor: '#F59E0B',
-  },
-  {
     id: 3,
     name: 'Rasgo',
     isDefect: true,
-    yoloClassId: 1,
-    pauseCode: '002',
+    yoloClassId: 0,
+    pauseCode: '001',
     pauseDescription: 'Rasgo identificado',
     hexColor: '#EF4444',
-  },
-  {
-    id: 4,
-    name: 'Furo',
-    isDefect: true,
-    yoloClassId: 2,
-    pauseCode: '004',
-    pauseDescription: 'Furo identificado',
-    hexColor: '#EC4899',
-  },
-  {
-    id: 5,
-    name: 'Risco',
-    isDefect: true,
-    yoloClassId: 3,
-    pauseCode: '003',
-    pauseDescription: 'Risco identificado',
-    hexColor: '#38BDF8',
   },
   {
     id: 6,
     name: 'Deformação',
     isDefect: true,
-    yoloClassId: 4,
-    pauseCode: '005',
+    yoloClassId: 1,
+    pauseCode: '002',
     pauseDescription: 'Deformação identificada',
     hexColor: '#A855F7',
   },
-  {
-    id: 7,
-    name: 'Outro defeito',
-    isDefect: true,
-    yoloClassId: 5,
-    pauseCode: '999',
-    pauseDescription: 'Defeito não classificado',
-    hexColor: '#FB923C',
-  },
 ];
+
+export const ACTIVE_CATEGORY_IDS = new Set<number>(CATEGORIES.map((c) => c.id));
+export const ACTIVE_CATEGORY_NAMES = new Set<string>(CATEGORIES.map((c) => c.name));
 
 export const LEARNING_FOLDERS: Record<string, string> = {
   Normal: 'NORMAL',
-  Mancha: 'MANCHA',
   Rasgo: 'RASGO',
-  Furo: 'FURO',
-  Risco: 'RISCO',
   'Deformação': 'DEFORMACAO',
-  'Outro defeito': 'OUTROS',
   PENDING_REVIEW: 'PENDING_REVIEW',
   REJECTED_PREDICTIONS: 'REJECTED_PREDICTIONS',
 };
 
 export const PAUSE_CODES: Record<string, string> = {
   '000': 'Operação normal',
-  '001': 'Mancha identificada',
-  '002': 'Rasgo identificado',
-  '003': 'Risco identificado',
-  '004': 'Furo identificado',
-  '005': 'Deformação identificada',
-  '999': 'Defeito não classificado',
+  '001': 'Rasgo identificado',
+  '002': 'Deformação identificada',
 };
 
 export const CATEGORY_BY_ID: Record<number, CategoryDef> = Object.fromEntries(

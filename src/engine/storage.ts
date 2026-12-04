@@ -94,6 +94,36 @@ async function deleteFromStore(storeName: string, id: string): Promise<void> {
   });
 }
 
+async function clearStore(storeName: string): Promise<void> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+/**
+ * Remove integralmente todos os registros de treinamento, imagens, fotos de validação,
+ * base de aprendizagem, gerações de modelo, históricos de treino e ocorrências.
+ * Preserva apenas as configurações operacionais de câmera/ROI/CLP (STORE_SETTINGS).
+ */
+export async function clearAllAIDatabaseData(): Promise<void> {
+  const storesToClear = [
+    STORE_IMAGES,
+    STORE_MODELS,
+    STORE_OCCURRENCES,
+    STORE_DETECTION_EVENTS,
+    STORE_LEARNING_SAMPLES,
+    STORE_MODEL_GENERATIONS,
+    STORE_TRAINING_RUNS,
+  ];
+  for (const store of storesToClear) {
+    await clearStore(store);
+  }
+}
+
 // ------------------------------------------------------------------
 // v0.1.0 Stores (preservados integralmente)
 // ------------------------------------------------------------------
@@ -250,8 +280,10 @@ export function computeLearningStatistics(
   const accuracyTimeline: Array<{index: number; cumulativeHitRate: number; timestamp: string}> = [];
 
   validatedChrono.forEach((s, idx) => {
-    const folder = s.learningFolder || LEARNING_FOLDERS[s.validatedCategory] || 'OUTROS';
-    folderCounts[folder] = (folderCounts[folder] || 0) + 1;
+    const mappedFolder = LEARNING_FOLDERS[s.validatedCategory];
+    if (mappedFolder) {
+      folderCounts[mappedFolder] = (folderCounts[mappedFolder] || 0) + 1;
+    }
 
     if (!catStats[s.predictedCategory]) {
       catStats[s.predictedCategory] = {errors: 0, total: 0};

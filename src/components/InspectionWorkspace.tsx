@@ -187,7 +187,7 @@ export const InspectionWorkspace: React.FC<InspectionWorkspaceProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs sm:text-sm font-semibold text-slate-100">
-                DEFEITO IDENTIFICADO: {activeFeedbackEvent.predictedCategory.toUpperCase()} — Essa classificação está correta?
+                DEFEITO IDENTIFICADO: {activeFeedbackEvent.predictedCategory.toUpperCase()} — A classificação está correta?
               </p>
               <p className="text-[11px] font-mono text-slate-400 mt-0.5 tabular-nums">
                 Código {activeFeedbackEvent.pauseCode} · Confiança{' '}

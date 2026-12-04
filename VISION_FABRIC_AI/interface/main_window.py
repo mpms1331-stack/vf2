@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
             self.neural_observer_widget.update_live_training
         )
         self.ai_lab_widget.generation_created.connect(self._on_generation_created)
+        self.ai_lab_widget.database_cleared.connect(self._on_database_cleared)
         self.stack.addWidget(self.ai_lab_widget)
 
         # 3. Central de Validação
@@ -253,7 +254,7 @@ class MainWindow(QMainWindow):
         fb_outer.setSpacing(6)
 
         fb_row1 = QHBoxLayout()
-        self.lbl_feedback_prompt = QLabel("DEFEITO IDENTIFICADO — Essa classificação está correta?")
+        self.lbl_feedback_prompt = QLabel("DEFEITO IDENTIFICADO — A classificação está correta?")
         self.lbl_feedback_prompt.setStyleSheet("color: #E2E8F0; font-weight: 700;")
         fb_row1.addWidget(self.lbl_feedback_prompt)
         fb_row1.addStretch()
@@ -537,6 +538,36 @@ class MainWindow(QMainWindow):
         self.neural_observer_widget.refresh_training_history()
         self._sync_status_indicators()
 
+    def _on_database_cleared(self) -> None:
+        """Sincroniza todos os módulos após limpeza confirmada da base de dados da IA."""
+        if self.inspection.active:
+            self._on_stop_inspection()
+        self.detector.unload()
+        self.settings = self.db.get_settings()
+        self.pause_system.acknowledge_pause()
+        self.pause_banner.setVisible(False)
+        self.feedback_banner.setVisible(False)
+        self.fb_correction_row_widget.setVisible(False)
+        self._active_feedback_event = None
+        self._correction_mode_open = False
+        self._on_reset_counters()
+        self.val_last_code.setText(self.pause_system.last_code)
+
+        self.validation_widget.refresh_queue()
+        self.learning_db_widget.refresh_data()
+        self.model_generations_widget.refresh_generations()
+        self.history_widget.refresh_history()
+        self.neural_observer_widget.refresh_training_history()
+        self.neural_observer_widget.sync_config(
+            enabled=bool(self.settings.get("observer_enabled", False)),
+            sample_every=int(self.settings.get("observer_sample_every_n", 5)),
+            layers=self.detector.observer.layers,
+            selected_layer=self.detector.observer.selected_layer,
+        )
+        self._refresh_recent_faults()
+        self._refresh_pending_badge()
+        self._sync_status_indicators()
+
     # ------------------------------------------------------------------
     # Neural Observer callbacks
     # ------------------------------------------------------------------
@@ -724,6 +755,7 @@ class MainWindow(QMainWindow):
 
             self._refresh_recent_faults()
             self._refresh_pending_badge()
+            self.ai_lab_widget.refresh_validation_photos()
 
         self.camera_view.update_frame(bgr_to_qimage(rendered))
         self.val_frames.setText(str(self.inspection.frames_analyzed))
@@ -742,7 +774,7 @@ class MainWindow(QMainWindow):
         self.lbl_feedback_prompt.setText(
             f"DEFEITO IDENTIFICADO: {event['predicted_category'].upper()} "
             f"({event['confidence'] * 100:.1f}% · Cód. {event['pause_code']} · "
-            f"Prioridade {event['learning_priority']:.0f}) — Essa classificação está correta?"
+            f"Prioridade {event['learning_priority']:.0f}) — A classificação está correta?"
         )
         self.feedback_banner.setVisible(True)
 
@@ -798,6 +830,7 @@ class MainWindow(QMainWindow):
         self.validation_widget.refresh_queue()
         self.learning_db_widget.refresh_data()
         self.ai_lab_widget.refresh_training_readiness()
+        self.ai_lab_widget.refresh_validation_photos()
 
     # ------------------------------------------------------------------
     # Alertas, falhas recentes e ROI

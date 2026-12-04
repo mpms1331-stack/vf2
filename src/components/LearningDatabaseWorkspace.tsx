@@ -27,12 +27,8 @@ export const LearningDatabaseWorkspace: React.FC<Props> = ({
 
   const folderOrder = [
     'NORMAL',
-    'MANCHA',
     'RASGO',
-    'FURO',
-    'RISCO',
     'DEFORMACAO',
-    'OUTROS',
     'PENDING_REVIEW',
     'REJECTED_PREDICTIONS',
   ];
@@ -105,7 +101,7 @@ export const LearningDatabaseWorkspace: React.FC<Props> = ({
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300 mb-3">
           Estrutura Automática LEARNING_DATABASE/
         </h2>
-        <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           {folderOrder.map((folder) => {
             const count = stats.folderCounts[folder] || 0;
             const isSpecial = folder === 'PENDING_REVIEW' || folder === 'REJECTED_PREDICTIONS';

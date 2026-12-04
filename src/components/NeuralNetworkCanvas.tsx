@@ -11,12 +11,8 @@ export interface OfficialOutputClass {
 
 export const OFFICIAL_OUTPUT_CLASSES: OfficialOutputClass[] = [
   {code: '000', label: '000 — Normal', systemName: 'Normal', categoryId: 1, color: '#10B981'},
-  {code: '001', label: '001 — Mancha', systemName: 'Mancha', categoryId: 2, color: '#F59E0B'},
-  {code: '002', label: '002 — Rasgo', systemName: 'Rasgo', categoryId: 3, color: '#EF4444'},
-  {code: '003', label: '003 — Risco', systemName: 'Risco', categoryId: 5, color: '#38BDF8'},
-  {code: '004', label: '004 — Furo', systemName: 'Furo', categoryId: 4, color: '#EC4899'},
-  {code: '005', label: '005 — Deformação', systemName: 'Deformação', categoryId: 6, color: '#A855F7'},
-  {code: '999', label: '999 — Outros', systemName: 'Outro defeito', categoryId: 7, color: '#FB923C'},
+  {code: '001', label: '001 — Rasgo', systemName: 'Rasgo', categoryId: 3, color: '#EF4444'},
+  {code: '002', label: '002 — Deformação', systemName: 'Deformação', categoryId: 6, color: '#A855F7'},
 ];
 
 interface NeuronNode {
@@ -314,7 +310,7 @@ export const NeuralNetworkCanvas: React.FC<Props> = ({
         id: 'L2_OUTPUT',
         x: colXs[3],
         title: 'SAÍDA',
-        subtitle: '7 Classes',
+        subtitle: '3 Classes',
         nodes: outputNodes,
       },
     ];
@@ -656,8 +652,8 @@ export const NeuralNetworkCanvas: React.FC<Props> = ({
       ctx.font = '500 10px "JetBrains Mono", monospace';
       ctx.fillStyle = '#64748B';
       const footerLeft = graph.hasRealSnapshot
-        ? 'FLUXO REAL: ENTRADA → EXTRAÇÃO → OCULTA DENSA (32U) → SAÍDA  ·  Clique em uma camada para inspecionar'
-        : 'MODO STANDBY: Representação topológica ilustrativa até iniciar a inspeção com modelo treinado';
+        ? 'FLUXO REAL: ENTRADA → EXTRAÇÃO → OCULTA DENSA (32U) → SAÍDA (Normal · Rasgo · Deformação)'
+        : 'MODO STANDBY: Representação topológica (000 Normal · 001 Rasgo · 002 Deformação)';
       ctx.fillText(footerLeft, 14, height - 10);
 
       ctx.restore();

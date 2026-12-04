@@ -250,7 +250,7 @@ class ValidationCenterWidget(QWidget):
         decision_box = QFrame()
         decision_box.setObjectName("MetricCard")
         vd = QVBoxLayout(decision_box)
-        self.lbl_question = QLabel("Essa classificação está correta? (Arraste sobre a foto original se precisar ajustar a caixa)")
+        self.lbl_question = QLabel("A classificação está correta? (Arraste sobre a foto original se precisar ajustar a caixa)")
         self.lbl_question.setStyleSheet("font-weight: 600; color: #F8FAFC;")
         vd.addWidget(self.lbl_question)
 
@@ -356,7 +356,7 @@ class ValidationCenterWidget(QWidget):
         self.lbl_priority.setText(f"LEARNING PRIORITY: {evt['learning_priority']:.1f} ({evt['priority_level']})")
         self.lbl_priority_reasons.setText("Fatores de priorização: " + " · ".join(reasons))
         self.lbl_question.setText(
-            f"A IA previu {evt['predicted_category']} com {evt['confidence'] * 100:.1f}% de confiança. Essa classificação está correta?"
+            f"A IA previu {evt['predicted_category']} com {evt['confidence'] * 100:.1f}% de confiança. A classificação está correta?"
         )
         self.btn_confirm.setText(f"SIM, É {evt['predicted_category'].upper()}")
 

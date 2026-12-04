@@ -5,6 +5,8 @@ preparação de dataset YOLO (70/20/10) e treinamento local da rede neural.
 
 from __future__ import annotations
 
+import json
+import shutil
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -35,7 +37,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config.constants import CATEGORY_BY_ID, PRETRAINED_YOLO_MODELS
+from config.constants import (
+    CAPTURED_DIR,
+    CATEGORY_BY_ID,
+    CATEGORY_BY_NAME,
+    DATASET_DIR,
+    LEARNING_DB_DIR,
+    MODELS_DIR,
+    OCCURRENCE_CROPS_DIR,
+    OCCURRENCES_DIR,
+    PRETRAINED_YOLO_MODELS,
+    ensure_directories,
+)
 from core.database import DatabaseManager
 from core.dataset_manager import DatasetManager
 from core.training import TrainingWorker
@@ -57,7 +70,7 @@ class AnnotationCanvas(QWidget):
         self._pixmap: Optional[QPixmap] = None
         self._image_rect = QRect()
         self._is_normal_image: bool = False
-        self._active_category_id: int = 2
+        self._active_category_id: int = 3
         self._boxes: List[Dict] = []
 
         self._dragging = False
@@ -125,7 +138,7 @@ class AnnotationCanvas(QWidget):
         font = QFont("Segoe UI", 9, QFont.Weight.Bold)
         painter.setFont(font)
         for box in self._boxes:
-            cat = CATEGORY_BY_ID.get(int(box["category_id"]), CATEGORY_BY_ID[7])
+            cat = CATEGORY_BY_ID.get(int(box["category_id"]), CATEGORY_BY_ID[3])
             color = QColor(cat["hex_color"])
             bx = self._image_rect.left() + (box["x_center"] - box["width"] / 2.0) * self._image_rect.width()
             by = self._image_rect.top() + (box["y_center"] - box["height"] / 2.0) * self._image_rect.height()
@@ -206,11 +219,12 @@ class AnnotationCanvas(QWidget):
 
 
 class AILabWidget(QWidget):
-    """Seção independente: Laboratório de Inteligência Artificial."""
+    """Seção independente: Laboratório de Inteligência Artificial (v2.2.0 — 2 Classes)."""
 
     model_activated = Signal(str)  # emite weights_path quando operador ativa explicitamente
     training_progress_signal = Signal(int, int, dict)  # época, total, métricas -> Neural Observer
     generation_created = Signal(dict)  # nova geração criada para revisão em Model Generations
+    database_cleared = Signal()  # emitido após confirmação explícita de 'Limpar Dados'
 
     def __init__(
         self,
@@ -224,6 +238,7 @@ class AILabWidget(QWidget):
         self.get_camera_frame_cb = get_camera_frame_cb
         self.training_worker: Optional[TrainingWorker] = None
         self._selected_image: Optional[Dict] = None
+        self._selected_validation_event: Optional[Dict] = None
 
         self._build_ui()
         self.refresh_all()
@@ -236,18 +251,30 @@ class AILabWidget(QWidget):
         header = QHBoxLayout()
         title = QLabel("Laboratório de Inteligência Artificial")
         title.setObjectName("SectionTitle")
-        subtitle = QLabel("Gerenciamento de imagens, anotação manual, preparação YOLO (70/20/10) e treinamento local")
+        subtitle = QLabel(
+            "Inspeção 2 Classes (000 Normal · 001 Rasgo · 002 Deformação) · "
+            "Dataset YOLO (70/20/10), Fotos da Validação e Treinamento Local"
+        )
         subtitle.setObjectName("MutedLabel")
         title_box = QVBoxLayout()
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
         header.addLayout(title_box)
         header.addStretch()
+
+        self.btn_clear_data = QPushButton("Limpar Dados")
+        self.btn_clear_data.setObjectName("DangerBtn")
+        self.btn_clear_data.setToolTip(
+            "Remove todos os registros de treinamento, imagens, fotos da validação e modelos da IA (com confirmação)."
+        )
+        self.btn_clear_data.clicked.connect(self._on_clear_ai_database)
+        header.addWidget(self.btn_clear_data)
         layout.addLayout(header)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_dataset_tab(), "1. Imagens e Anotação")
         self.tabs.addTab(self._build_training_tab(), "2. Treinamento e Modelos")
+        self.tabs.addTab(self._build_validation_photos_tab(), "3. Fotos da Central de Validação")
         layout.addWidget(self.tabs)
 
     # ------------------------------------------------------------------
@@ -490,12 +517,300 @@ class AILabWidget(QWidget):
         return widget
 
     # ------------------------------------------------------------------
+    # Aba 3: Fotos da Central de Validação (visualização e envio ao Dataset)
+    # ------------------------------------------------------------------
+    def _build_validation_photos_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Filtrar status:"))
+        self.val_photos_status_combo = QComboBox()
+        for label, key in [
+            ("Todos", "Todos"),
+            ("Pendentes", "pending"),
+            ("Aprovadas", "approved"),
+            ("Corrigidas", "corrected"),
+            ("Rejeitadas (Normal)", "rejected"),
+        ]:
+            self.val_photos_status_combo.addItem(label, key)
+        self.val_photos_status_combo.currentIndexChanged.connect(self.refresh_validation_photos)
+        bar.addWidget(self.val_photos_status_combo)
+
+        btn_ref_val = QPushButton("Atualizar Fotos")
+        btn_ref_val.clicked.connect(self.refresh_validation_photos)
+        bar.addWidget(btn_ref_val)
+        bar.addStretch()
+
+        self.lbl_val_photos_count = QLabel("0 foto(s) recebida(s) da Central de Validação")
+        self.lbl_val_photos_count.setObjectName("MutedLabel")
+        bar.addWidget(self.lbl_val_photos_count)
+        layout.addLayout(bar)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        left_panel = QFrame()
+        left_panel.setObjectName("Panel")
+        vl = QVBoxLayout(left_panel)
+        vl.addWidget(QLabel("Fotos capturadas / enviadas para a Central de Validação"))
+        self.val_photos_list = QListWidget()
+        self.val_photos_list.currentItemChanged.connect(self._on_select_validation_photo)
+        vl.addWidget(self.val_photos_list)
+        splitter.addWidget(left_panel)
+
+        right_panel = QFrame()
+        right_panel.setObjectName("Panel")
+        vr = QVBoxLayout(right_panel)
+
+        top_row = QHBoxLayout()
+        self.lbl_val_photo_title = QLabel("Selecione uma foto da Central de Validação")
+        self.lbl_val_photo_title.setObjectName("SectionTitle")
+        top_row.addWidget(self.lbl_val_photo_title)
+        top_row.addStretch()
+        self.btn_import_val_to_lab = QPushButton("Enviar para Dataset do Laboratório")
+        self.btn_import_val_to_lab.setObjectName("PrimaryBtn")
+        self.btn_import_val_to_lab.setEnabled(False)
+        self.btn_import_val_to_lab.clicked.connect(self._on_import_validation_event_to_lab)
+        top_row.addWidget(self.btn_import_val_to_lab)
+        vr.addLayout(top_row)
+
+        previews = QHBoxLayout()
+        self.val_orig_preview = QLabel("Sem imagem original")
+        self.val_orig_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.val_orig_preview.setMinimumSize(360, 260)
+        self.val_orig_preview.setStyleSheet("background-color: #05070B; border: 1px solid #1E293B; color: #64748B;")
+        previews.addWidget(self.val_orig_preview, 3)
+
+        crop_col = QVBoxLayout()
+        crop_col.addWidget(QLabel("Recorte do defeito"))
+        self.val_crop_preview = QLabel("Sem recorte")
+        self.val_crop_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.val_crop_preview.setMinimumSize(180, 180)
+        self.val_crop_preview.setStyleSheet("background-color: #05070B; border: 1px solid #1E293B; color: #64748B;")
+        crop_col.addWidget(self.val_crop_preview, 1)
+
+        self.lbl_val_photo_meta = QLabel("")
+        self.lbl_val_photo_meta.setObjectName("MutedLabel")
+        self.lbl_val_photo_meta.setWordWrap(True)
+        crop_col.addWidget(self.lbl_val_photo_meta)
+        previews.addLayout(crop_col, 1)
+        vr.addLayout(previews, 1)
+
+        splitter.addWidget(right_panel)
+        splitter.setSizes([360, 740])
+        layout.addWidget(splitter, 1)
+        return widget
+
+    # ------------------------------------------------------------------
     # Atualizações de estado
     # ------------------------------------------------------------------
     def refresh_all(self) -> None:
         self.refresh_gallery()
         self.refresh_training_readiness()
         self.refresh_models_table()
+        self.refresh_validation_photos()
+
+    def refresh_validation_photos(self) -> None:
+        status_val = self.val_photos_status_combo.currentData() if hasattr(self, "val_photos_status_combo") else "Todos"
+        events = self.db.get_detection_events(
+            status=status_val,
+            order_by_priority=False,
+            limit=300,
+        )
+        self.lbl_val_photos_count.setText(f"{len(events)} foto(s) da Central de Validação")
+        self.tabs.setTabText(2, f"3. Fotos da Central de Validação ({len(events)})")
+
+        status_map = {
+            "pending": "PENDENTE",
+            "approved": "APROVADA",
+            "corrected": "CORRIGIDA",
+            "rejected": "NORMAL (REJEITADA)",
+        }
+
+        self.val_photos_list.blockSignals(True)
+        self.val_photos_list.clear()
+        for evt in events:
+            effective = evt.get("validated_category") or evt.get("predicted_category") or "Normal"
+            st_lbl = status_map.get(evt["validation_status"], evt["validation_status"])
+            text = (
+                f"[{evt['pause_code']}] {effective} (IA: {evt['predicted_category']} · {evt['confidence'] * 100:.1f}%)\n"
+                f"{evt['timestamp']} · {st_lbl}"
+            )
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, evt)
+            self.val_photos_list.addItem(item)
+        self.val_photos_list.blockSignals(False)
+
+        if self.val_photos_list.count() > 0:
+            self.val_photos_list.setCurrentRow(0)
+        else:
+            self._selected_validation_event = None
+            self.btn_import_val_to_lab.setEnabled(False)
+            self.lbl_val_photo_title.setText("Nenhuma foto da Central de Validação neste filtro")
+            self.val_orig_preview.setPixmap(QPixmap())
+            self.val_orig_preview.setText("Sem imagem original")
+            self.val_crop_preview.setPixmap(QPixmap())
+            self.val_crop_preview.setText("Sem recorte")
+            self.lbl_val_photo_meta.setText("")
+
+    def _on_select_validation_photo(self, current: Optional[QListWidgetItem], _prev) -> None:
+        if not current:
+            self._selected_validation_event = None
+            self.btn_import_val_to_lab.setEnabled(False)
+            return
+        evt = current.data(Qt.ItemDataRole.UserRole)
+        self._selected_validation_event = evt
+        self.btn_import_val_to_lab.setEnabled(True)
+
+        effective = evt.get("validated_category") or evt.get("predicted_category") or "Normal"
+        self.lbl_val_photo_title.setText(
+            f"Evento #{evt['id']} — {effective} (Código {evt['pause_code']})"
+        )
+
+        orig_path = evt.get("original_image_path", "")
+        if orig_path and Path(orig_path).exists():
+            pm = QPixmap(orig_path).scaled(
+                520, 360, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            self.val_orig_preview.setPixmap(pm)
+            self.val_orig_preview.setText("")
+        else:
+            self.val_orig_preview.setPixmap(QPixmap())
+            self.val_orig_preview.setText("Imagem original não encontrada no disco")
+
+        crop_path = evt.get("crop_image_path", "")
+        if crop_path and Path(crop_path).exists():
+            pm_c = QPixmap(crop_path).scaled(
+                200, 200, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            self.val_crop_preview.setPixmap(pm_c)
+            self.val_crop_preview.setText("")
+        else:
+            self.val_crop_preview.setPixmap(QPixmap())
+            self.val_crop_preview.setText("Recorte indisponível")
+
+        self.lbl_val_photo_meta.setText(
+            f"Predição IA: {evt['predicted_category']} ({evt['confidence'] * 100:.1f}%)\n"
+            f"Validada como: {evt.get('validated_category') or 'Pendente'}\n"
+            f"Status: {evt['validation_status']}\n"
+            f"Modelo: {evt['model_version']}\n"
+            f"Data: {evt['timestamp']}"
+        )
+
+    def _on_import_validation_event_to_lab(self) -> None:
+        evt = self._selected_validation_event
+        if not evt:
+            return
+        orig_path = Path(evt.get("original_image_path", ""))
+        if not orig_path.exists():
+            QMessageBox.warning(
+                self,
+                "Imagem não encontrada",
+                "O arquivo de imagem original deste evento não está mais disponível no disco.",
+            )
+            return
+
+        effective_name = evt.get("validated_category") or evt.get("predicted_category") or "Normal"
+        cat = CATEGORY_BY_NAME.get(effective_name, CATEGORY_BY_NAME["Normal"])
+        try:
+            saved_img = self.dataset_manager.import_image_file(orig_path, int(cat["id"]))
+            if cat["is_defect"]:
+                bbox = json.loads(evt.get("bbox_json") or "{}")
+                if {"x_center", "y_center", "width", "height"}.issubset(bbox.keys()):
+                    self.db.replace_annotations(
+                        int(saved_img["id"]),
+                        [
+                            {
+                                "category_id": int(cat["id"]),
+                                "x_center": float(bbox["x_center"]),
+                                "y_center": float(bbox["y_center"]),
+                                "width": float(bbox["width"]),
+                                "height": float(bbox["height"]),
+                            }
+                        ],
+                    )
+            self.refresh_all()
+            self.tabs.setCurrentIndex(0)
+            QMessageBox.information(
+                self,
+                "Foto importada para o Laboratório",
+                f"A foto do evento #{evt['id']} foi adicionada ao dataset do Laboratório como '{cat['name']}'.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Erro ao importar foto", str(exc))
+
+    def _on_clear_ai_database(self) -> None:
+        if self.training_worker and self.training_worker.isRunning():
+            QMessageBox.warning(
+                self,
+                "Treinamento em andamento",
+                "Interrompa o treinamento ativo antes de limpar os dados da base da IA.",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Confirmar Limpeza da Base de Dados da IA",
+            (
+                "ATENÇÃO: Esta ação removerá permanentemente:\n\n"
+                "• Todas as imagens e anotações de treinamento do Laboratório de IA\n"
+                "• Todas as fotos da Central de Validação e da Base de Aprendizagem\n"
+                "• Todas as ocorrências, sessões de inspeção e histórico de treinamento\n"
+                "• Todos os modelos treinados e gerações locais (.pt)\n\n"
+                "As configurações da câmera, ROI e inspeção serão preservadas.\n"
+                "Deseja realmente apagar todos os dados da IA?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        self.db.clear_ai_database()
+
+        # Remove arquivos físicos de imagens, dataset, ocorrências, learning database e pesos treinados
+        dirs_to_clean = [
+            CAPTURED_DIR,
+            DATASET_DIR / "images",
+            DATASET_DIR / "labels",
+            LEARNING_DB_DIR,
+            OCCURRENCES_DIR,
+            OCCURRENCE_CROPS_DIR,
+            MODELS_DIR,
+        ]
+        for target_dir in dirs_to_clean:
+            if not target_dir.exists():
+                continue
+            for child in list(target_dir.iterdir()):
+                if child.name == ".gitkeep":
+                    continue
+                try:
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        child.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        ensure_directories()
+        self._selected_image = None
+        self._selected_validation_event = None
+        self.canvas.clear_canvas()
+        self.train_log.clear()
+        self.train_progress.setValue(0)
+        self.metrics_readout.setText(
+            "Perda: --   |   mAP50: --   |   mAP50-95: --\nPrecisão: --   |   Revocação: --"
+        )
+
+        self.refresh_all()
+        self.database_cleared.emit()
+        QMessageBox.information(
+            self,
+            "Dados da IA removidos",
+            "Todos os registros de treinamento, imagens, fotos da validação e modelos locais foram apagados com sucesso.",
+        )
 
     def refresh_gallery(self) -> None:
         counts = self.db.get_category_counts()
@@ -528,9 +843,9 @@ class AILabWidget(QWidget):
         ok, msg, stats = self.dataset_manager.validate_for_training()
         color = "#10B981" if ok else "#F59E0B"
         self.dataset_readiness_label.setStyleSheet(f"color: {color}; font-weight: 600;")
-        extra_ls = stats.get("learning_samples_count", 0)
+        extra_ls = stats.get("validated_learning_samples", 0)
         self.dataset_readiness_label.setText(
-            f"{msg}\nTotal combinado: {stats['total_images']} imagens "
+            f"{msg}\nTotal combinado (2 classes): {stats['total_images']} imagens "
             f"({stats['normal_images']} normais, {stats['annotated_defect_images']} defeituosas anotadas, "
             f"{extra_ls} validadas da Central de Validação, {stats['total_annotations']} caixas)."
         )

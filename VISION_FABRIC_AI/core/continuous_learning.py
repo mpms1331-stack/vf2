@@ -2,8 +2,8 @@
 CONTINUOUS LEARNING & HUMAN-IN-THE-LOOP SYSTEM.
 
 Gerencia:
-- Estrutura física LEARNING_DATABASE/ (NORMAL, MANCHA, RASGO, FURO, RISCO,
-  DEFORMACAO, OUTROS, PENDING_REVIEW, REJECTED_PREDICTIONS).
+- Estrutura física LEARNING_DATABASE/ (NORMAL, RASGO, DEFORMACAO,
+  PENDING_REVIEW, REJECTED_PREDICTIONS).
 - Criação automática de eventos de detecção pendentes de validação humana
   com fotografia original + recorte do defeito.
 - Processamento de feedback humano:
@@ -48,7 +48,7 @@ class ContinuousLearningManager:
 
     @staticmethod
     def folder_for_category(category_name: str) -> Path:
-        folder_key = LEARNING_FOLDERS.get(category_name, "OUTROS")
+        folder_key = LEARNING_FOLDERS.get(category_name, "NORMAL")
         path = LEARNING_DB_DIR / folder_key
         path.mkdir(parents=True, exist_ok=True)
         return path

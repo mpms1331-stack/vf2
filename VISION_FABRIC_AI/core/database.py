@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from config.constants import (
+    ACTIVE_CATEGORY_IDS,
     CATEGORIES,
     DB_FILE,
     SETTINGS_FILE,
@@ -315,14 +316,57 @@ class DatabaseManager:
                     ("0.2.0_continuous_learning", datetime.now().isoformat(timespec="seconds")),
                 )
 
+            if "2.2.0_two_class_inspection" not in applied:
+                # Migração não-destrutiva: preserva categorias legadas para integridade de FKs históricas,
+                # mas desativa seus yolo_class_id e atualiza 000 Normal, 001 Rasgo (yolo=0) e 002 Deformação (yolo=1).
+                active_ids_sql = ",".join(str(cid) for cid in sorted(ACTIVE_CATEGORY_IDS))
+                conn.execute(
+                    f"UPDATE categories SET yolo_class_id = NULL WHERE id NOT IN ({active_ids_sql})"
+                )
+                for cat in CATEGORIES:
+                    conn.execute(
+                        """
+                        INSERT INTO categories
+                            (id, name, is_defect, yolo_class_id, pause_code, pause_description, hex_color)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            name = excluded.name,
+                            is_defect = excluded.is_defect,
+                            yolo_class_id = excluded.yolo_class_id,
+                            pause_code = excluded.pause_code,
+                            pause_description = excluded.pause_description,
+                            hex_color = excluded.hex_color
+                        """,
+                        (
+                            cat["id"],
+                            cat["name"],
+                            1 if cat["is_defect"] else 0,
+                            cat["yolo_class_id"],
+                            cat["pause_code"],
+                            cat["pause_description"],
+                            cat["hex_color"],
+                        ),
+                    )
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("2.2.0_two_class_inspection", datetime.now().isoformat(timespec="seconds")),
+                )
+
     def _seed_categories(self) -> None:
         with self._lock, self._connect() as conn:
             for cat in CATEGORIES:
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO categories
+                    INSERT INTO categories
                         (id, name, is_defect, yolo_class_id, pause_code, pause_description, hex_color)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        name = excluded.name,
+                        is_defect = excluded.is_defect,
+                        yolo_class_id = excluded.yolo_class_id,
+                        pause_code = excluded.pause_code,
+                        pause_description = excluded.pause_description,
+                        hex_color = excluded.hex_color
                     """,
                     (
                         cat["id"],
@@ -399,9 +443,16 @@ class DatabaseManager:
     # ------------------------------------------------------------------
     # Categorias
     # ------------------------------------------------------------------
-    def get_categories(self) -> List[Dict[str, Any]]:
+    def get_categories(self, active_only: bool = True) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM categories ORDER BY id ASC").fetchall()
+            if active_only:
+                placeholders = ",".join("?" for _ in ACTIVE_CATEGORY_IDS)
+                rows = conn.execute(
+                    f"SELECT * FROM categories WHERE id IN ({placeholders}) ORDER BY id ASC",
+                    tuple(sorted(ACTIVE_CATEGORY_IDS)),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM categories ORDER BY id ASC").fetchall()
             return [dict(r) for r in rows]
 
     # ------------------------------------------------------------------
@@ -493,8 +544,9 @@ class DatabaseManager:
 
     def get_category_counts(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
+            placeholders = ",".join("?" for _ in ACTIVE_CATEGORY_IDS)
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     c.id,
                     c.name,
@@ -503,9 +555,11 @@ class DatabaseManager:
                     COUNT(i.id) AS total_images
                 FROM categories c
                 LEFT JOIN images i ON i.category_id = c.id
+                WHERE c.id IN ({placeholders})
                 GROUP BY c.id
                 ORDER BY c.id ASC
-                """
+                """,
+                tuple(sorted(ACTIVE_CATEGORY_IDS)),
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -763,12 +817,18 @@ class DatabaseManager:
     # ------------------------------------------------------------------
     # v0.2.0 — Sessões de Inspeção (Inspections)
     # ------------------------------------------------------------------
-    def start_inspection_session(self, model_generation: str) -> int:
+    def start_inspection_session(
+        self,
+        model_generation: str = "",
+        model_name: str = "",
+        camera_index: int = 0,
+    ) -> int:
         now = datetime.now().isoformat(timespec="seconds")
+        gen_label = model_generation or model_name or f"cam_{camera_index}"
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO inspections (started_at, model_generation) VALUES (?, ?)",
-                (now, model_generation),
+                (now, gen_label),
             )
             return int(cur.lastrowid)
 
@@ -1402,4 +1462,37 @@ class DatabaseManager:
                 "SELECT * FROM model_versions ORDER BY id DESC LIMIT 100"
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # v2.2.0 — Limpeza Completa e Segura da Base de Dados da IA
+    # ------------------------------------------------------------------
+    def clear_ai_database(self) -> Dict[str, int]:
+        """
+        Remove todos os registros de treinamento, imagens, anotações, fotos de validação,
+        base de aprendizagem, gerações de modelo, métricas e ocorrências do banco SQLite.
+        Preserva a tabela `categories`, `schema_migrations` e as configurações operacionais
+        de câmera/ROI/CLP (apenas redefinindo `active_model_path` para vazio).
+        """
+        tables_to_clear = [
+            "annotations",
+            "images",
+            "human_feedback",
+            "learning_samples",
+            "detection_events",
+            "occurrences",
+            "inspections",
+            "model_metrics",
+            "training_runs",
+            "model_versions",
+            "model_generations",
+            "trained_models",
+        ]
+        deleted_counts: Dict[str, int] = {}
+        with self._lock, self._connect() as conn:
+            for table in tables_to_clear:
+                cur = conn.execute(f"DELETE FROM {table}")
+                deleted_counts[table] = int(cur.rowcount if cur.rowcount is not None else 0)
+        self.save_settings({"active_model_path": ""})
+        return deleted_counts
+
 

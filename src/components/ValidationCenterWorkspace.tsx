@@ -3,6 +3,7 @@ import {Check, HelpCircle, ShieldCheck, X} from 'lucide-react';
 import {
   CATEGORIES,
   DetectionEvent,
+  LEARNING_FOLDERS,
   NormalizedBBox,
   ValidationStatus,
 } from '../types';
@@ -286,7 +287,7 @@ export const ValidationCenterWorkspace: React.FC<Props> = ({
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#1E293B] pb-3">
                 <div>
                   <div className="text-sm font-semibold text-slate-100">
-                    DEFEITO IDENTIFICADO: {selectedEvent.predictedCategory.toUpperCase()} — Essa classificação está correta?
+                    DEFEITO IDENTIFICADO: {selectedEvent.predictedCategory.toUpperCase()} — A classificação está correta?
                   </div>
                   <div className="text-xs font-mono text-slate-400 mt-1">
                     Código {selectedEvent.pauseCode} · Confiança {(selectedEvent.confidence * 100).toFixed(1)}% · Modelo{' '}
@@ -441,7 +442,7 @@ export const ValidationCenterWorkspace: React.FC<Props> = ({
                     <span className="text-[11px] text-slate-400">
                       {correctionCategory === 'Normal'
                         ? 'Imagens corrigidas para Normal serão gravadas sem caixas de defeito em LEARNING_DATABASE/NORMAL.'
-                        : `A imagem será encaminhada para LEARNING_DATABASE/${correctionCategory.toUpperCase()} com a caixa ajustada.`}
+                        : `A imagem será encaminhada para LEARNING_DATABASE/${LEARNING_FOLDERS[correctionCategory] || correctionCategory.toUpperCase()} com a caixa ajustada.`}
                     </span>
                     <button
                       disabled={submitting}

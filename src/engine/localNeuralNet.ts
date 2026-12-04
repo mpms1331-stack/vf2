@@ -1,4 +1,6 @@
 import {
+  ACTIVE_CATEGORY_IDS,
+  ACTIVE_CATEGORY_NAMES,
   CATEGORY_BY_ID,
   CATEGORY_BY_NAME,
   DetectionResult,
@@ -38,15 +40,34 @@ export function validateLabDatasetForTraining(
   images: LabImage[],
   learningSamples: LearningSample[] = [],
 ): TrainingValidationSummary {
-  const normalFromLab = images.filter((i) => i.isNormal).length;
-  const defectFromLab = images.filter((i) => !i.isNormal && i.annotations.length > 0).length;
-  const annFromLab = images.reduce((acc, i) => acc + (i.isNormal ? 0 : i.annotations.length), 0);
+  // v2.2.0: filtra estritamente para as 2 classes de defeito (Rasgo, Deformação) + Normal.
+  // Registros históricos de classes antigas são preservados no banco, mas excluídos do novo treino.
+  const activeImages = images.filter((i) => ACTIVE_CATEGORY_IDS.has(i.categoryId));
+  const activeLearning = learningSamples.filter((s) =>
+    ACTIVE_CATEGORY_NAMES.has(s.validatedCategory),
+  );
 
-  // Somente amostras VALIDADAS pelo operador (nunca previsões pendentes)
-  const normalFromLearning = learningSamples.filter((s) => s.isNormal).length;
-  const defectFromLearning = learningSamples.filter((s) => !s.isNormal && s.bboxNorm !== null).length;
+  const normalFromLab = activeImages.filter((i) => i.isNormal).length;
+  const defectFromLab = activeImages.filter(
+    (i) =>
+      !i.isNormal &&
+      i.annotations.some((b) => ACTIVE_CATEGORY_IDS.has(b.categoryId) && b.categoryId !== 1),
+  ).length;
+  const annFromLab = activeImages.reduce(
+    (acc, i) =>
+      acc +
+      (i.isNormal
+        ? 0
+        : i.annotations.filter((b) => ACTIVE_CATEGORY_IDS.has(b.categoryId) && b.categoryId !== 1)
+            .length),
+    0,
+  );
 
-  const totalImages = images.length + learningSamples.length;
+  // Somente amostras VALIDADAS pelo operador nas classes oficiais (Normal, Rasgo, Deformação)
+  const normalFromLearning = activeLearning.filter((s) => s.isNormal).length;
+  const defectFromLearning = activeLearning.filter((s) => !s.isNormal && s.bboxNorm !== null).length;
+
+  const totalImages = activeImages.length + activeLearning.length;
   const normalImages = normalFromLab + normalFromLearning;
   const annotatedDefectImages = defectFromLab + defectFromLearning;
   const totalAnnotations = annFromLab + defectFromLearning;
@@ -54,24 +75,25 @@ export function validateLabDatasetForTraining(
   if (totalImages === 0) {
     return {
       ready: false,
-      reason: 'Nenhuma imagem cadastrada no Laboratório de IA ou validada na Central de Validação.',
+      reason:
+        'Nenhuma imagem das classes ativas (Normal, Rasgo, Deformação) cadastrada no Laboratório ou validada na Central de Validação.',
       totalImages,
       normalImages,
       annotatedDefectImages,
       totalAnnotations,
-      validatedLearningSamples: learningSamples.length,
+      validatedLearningSamples: activeLearning.length,
     };
   }
 
   if (annotatedDefectImages < WEB_MIN_DEFECT_IMAGES || totalAnnotations < WEB_MIN_DEFECT_IMAGES) {
     return {
       ready: false,
-      reason: `São necessárias ao menos ${WEB_MIN_DEFECT_IMAGES} imagens defeituosas anotadas/validadas (atual: ${annotatedDefectImages}).`,
+      reason: `São necessárias ao menos ${WEB_MIN_DEFECT_IMAGES} imagens de Rasgo/Deformação anotadas ou validadas (atual: ${annotatedDefectImages}).`,
       totalImages,
       normalImages,
       annotatedDefectImages,
       totalAnnotations,
-      validatedLearningSamples: learningSamples.length,
+      validatedLearningSamples: activeLearning.length,
     };
   }
 
@@ -83,18 +105,19 @@ export function validateLabDatasetForTraining(
       normalImages,
       annotatedDefectImages,
       totalAnnotations,
-      validatedLearningSamples: learningSamples.length,
+      validatedLearningSamples: activeLearning.length,
     };
   }
 
   return {
     ready: true,
-    reason: 'Dataset combinado (Laboratório + Base Validada) pronto para treinar nova geração.',
+    reason:
+      'Dataset combinado (Normal, Rasgo, Deformação) pronto para treinar nova geração de 2 classes.',
     totalImages,
     normalImages,
     annotatedDefectImages,
     totalAnnotations,
-    validatedLearningSamples: learningSamples.length,
+    validatedLearningSamples: activeLearning.length,
   };
 }
 
@@ -278,24 +301,29 @@ export async function trainLocalNeuralModel(params: {
   shouldStop: () => boolean;
   onProgress: TrainProgressCallback;
 }): Promise<TrainingBundleResult> {
-  const learningSamples = params.learningSamples || [];
-  const validation = validateLabDatasetForTraining(params.images, learningSamples);
+  const learningSamples = (params.learningSamples || []).filter((s) =>
+    ACTIVE_CATEGORY_NAMES.has(s.validatedCategory),
+  );
+  const activeImages = params.images.filter((i) => ACTIVE_CATEGORY_IDS.has(i.categoryId));
+  const validation = validateLabDatasetForTraining(activeImages, learningSamples);
   if (!validation.ready) {
     throw new Error(validation.reason);
   }
 
   const startedAt = new Date().toISOString();
 
-  // Coleta classes presentes (Normal=1 + categorias anotadas ou validadas)
+  // Coleta classes ativas presentes (Normal=1 + Rasgo=3 / Deformação=6)
   const presentClassSet = new Set<number>([1]);
   const classDistribution: Record<string, number> = {};
 
-  for (const img of params.images) {
+  for (const img of activeImages) {
     const catName = CATEGORY_BY_ID[img.categoryId]?.name || 'Normal';
     classDistribution[catName] = (classDistribution[catName] || 0) + 1;
     if (!img.isNormal) {
       for (const box of img.annotations) {
-        presentClassSet.add(box.categoryId);
+        if (ACTIVE_CATEGORY_IDS.has(box.categoryId) && box.categoryId !== 1) {
+          presentClassSet.add(box.categoryId);
+        }
       }
     }
   }
@@ -328,7 +356,7 @@ export async function trainLocalNeuralModel(params: {
     }
   };
 
-  for (const labImg of params.images) {
+  for (const labImg of activeImages) {
     const imgEl = await loadImageElement(labImg.dataUrl);
     offCanvas.width = imgEl.naturalWidth || labImg.width || 640;
     offCanvas.height = imgEl.naturalHeight || labImg.height || 480;
@@ -338,6 +366,7 @@ export async function trainLocalNeuralModel(params: {
       extractNormalPatches(offCanvas.width, offCanvas.height, labImg.dhash);
     } else {
       for (const box of labImg.annotations) {
+        if (!ACTIVE_CATEGORY_IDS.has(box.categoryId) || box.categoryId === 1) continue;
         const cIdx = classToIndex.get(box.categoryId);
         if (cIdx === undefined) continue;
         const bx = Math.max(0, (box.xCenter - box.width / 2) * offCanvas.width);
@@ -594,7 +623,7 @@ export async function trainLocalNeuralModel(params: {
     generationName: params.generationName,
     parentModel: params.parentModel,
     trainingDate: finishedAt,
-    totalImages: params.images.length + learningSamples.length,
+    totalImages: activeImages.length + learningSamples.length,
     classDistribution,
     epochs: metricsHistory.length,
     trainMetrics: {loss: finalLoss, samples: trainNorm.length},
@@ -916,17 +945,20 @@ export function runLocalInferenceWithObserver(params: {
 
       if (bestClassId !== 1 && bestConf >= confidenceThreshold) {
         const cat = CATEGORY_BY_ID[bestClassId];
-        detections.push({
-          categoryId: bestClassId,
-          categoryName: cat ? cat.name : 'Outro defeito',
-          confidence: bestConf,
-          bbox: [
-            Math.round(sx + cellW * 0.08),
-            Math.round(sy + cellH * 0.08),
-            Math.round(sx + cellW * 0.92),
-            Math.round(sy + cellH * 0.92),
-          ],
-        });
+        // v2.2.0: emite somente defeitos oficiais (001 Rasgo / 002 Deformação), ignorando classes legadas
+        if (cat && cat.isDefect) {
+          detections.push({
+            categoryId: cat.id,
+            categoryName: cat.name,
+            confidence: bestConf,
+            bbox: [
+              Math.round(sx + cellW * 0.08),
+              Math.round(sy + cellH * 0.08),
+              Math.round(sx + cellW * 0.92),
+              Math.round(sy + cellH * 0.92),
+            ],
+          });
+        }
       }
     }
   }

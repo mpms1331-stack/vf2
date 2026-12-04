@@ -33,6 +33,7 @@ import {
   TrainingRunRecord,
 } from './types';
 import {
+  clearAllAIDatabaseData,
   computeLearningStatistics,
   loadDetectionEvents,
   loadImages,
@@ -71,9 +72,26 @@ import {HistoryWorkspace} from './components/HistoryWorkspace';
 import {SettingsWorkspace} from './components/SettingsWorkspace';
 import {DesktopProjectWorkspace} from './components/DesktopProjectWorkspace';
 
+function computeBBoxIoU(
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+): number {
+  const ix1 = Math.max(a[0], b[0]);
+  const iy1 = Math.max(a[1], b[1]);
+  const ix2 = Math.min(a[2], b[2]);
+  const iy2 = Math.min(a[3], b[3]);
+  const iw = Math.max(0, ix2 - ix1);
+  const ih = Math.max(0, iy2 - iy1);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+  const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
+  return inter / Math.max(1e-6, areaA + areaB - inter);
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('inspection');
-  const [aiLabInitialTab, setAiLabInitialTab] = useState<'dataset' | 'training'>('dataset');
+  const [aiLabInitialTab, setAiLabInitialTab] = useState<'dataset' | 'training' | 'validation_photos'>('dataset');
 
   // Dados persistentes (IndexedDB v2 — migração não-destrutiva da v0.1.0)
   const [settings, setSettings] = useState<InspectionSettings>(DEFAULT_SETTINGS);
@@ -128,6 +146,7 @@ export default function App() {
   const actualFpsRef = useRef(0);
   const consecutiveStreakRef = useRef<Map<string, number>>(new Map());
   const lastConfirmedTsRef = useRef<Map<string, number>>(new Map());
+  const lastConfirmedBBoxRef = useRef<Map<string, [number, number, number, number]>>(new Map());
 
   const activeModel = useMemo(
     () => models.find((m) => m.isActive) || null,
@@ -384,23 +403,52 @@ export default function App() {
             for (const key of Array.from(consecutiveStreakRef.current.keys())) {
               if (!presentCats.has(key)) {
                 consecutiveStreakRef.current.set(key, 0);
+                // Quando o defeito sai completamente de cena, libera o bloqueio de região
+                const lastTs = lastConfirmedTsRef.current.get(key) || 0;
+                if (performance.now() / 1000 - lastTs >= cfg.dedupCooldownSec * 0.5) {
+                  lastConfirmedBBoxRef.current.delete(key);
+                }
               }
             }
 
             const nowSec = performance.now() / 1000;
             for (const [catName, det] of presentCats.entries()) {
+              const catMeta = CATEGORY_BY_NAME[catName];
+              // v2.2.0: aceita exclusivamente defeitos ativos (001 Rasgo, 002 Deformação)
+              if (!catMeta || !catMeta.isDefect) continue;
+
               const streak = (consecutiveStreakRef.current.get(catName) || 0) + 1;
               consecutiveStreakRef.current.set(catName, streak);
 
               if (streak >= cfg.consecutiveFrames) {
                 const lastTs = lastConfirmedTsRef.current.get(catName) || 0;
+                const prevBox = lastConfirmedBBoxRef.current.get(catName);
+                let sameVisibleRegion = false;
+                if (prevBox) {
+                  const iou = computeBBoxIoU(prevBox, det.bbox);
+                  const cx1 = (prevBox[0] + prevBox[2]) * 0.5;
+                  const cy1 = (prevBox[1] + prevBox[3]) * 0.5;
+                  const cx2 = (det.bbox[0] + det.bbox[2]) * 0.5;
+                  const cy2 = (det.bbox[1] + det.bbox[3]) * 0.5;
+                  const dist = Math.hypot(cx1 - cx2, cy1 - cy2);
+                  sameVisibleRegion = iou >= 0.35 || dist < Math.max(40, scratch.width * 0.15);
+                }
+
+                // Enquanto o mesmo defeito permanecer visível na mesma região, renova o bloqueio sem duplicar
+                if (sameVisibleRegion) {
+                  lastConfirmedTsRef.current.set(catName, nowSec);
+                  lastConfirmedBBoxRef.current.set(catName, det.bbox);
+                  consecutiveStreakRef.current.set(catName, 0);
+                  continue;
+                }
+
                 if (nowSec - lastTs >= cfg.dedupCooldownSec) {
                   lastConfirmedTsRef.current.set(catName, nowSec);
+                  lastConfirmedBBoxRef.current.set(catName, det.bbox);
                   consecutiveStreakRef.current.set(catName, 0);
 
-                  const catMeta = CATEGORY_BY_NAME[catName];
-                  const pauseCode = catMeta?.pauseCode || '999';
-                  const pauseDesc = catMeta?.pauseDescription || PAUSE_CODES['999'];
+                  const pauseCode = catMeta.pauseCode;
+                  const pauseDesc = catMeta.pauseDescription;
 
                   // 1. Fotografia ORIGINAL limpa (sem caixas desenhadas) para treinamento futuro
                   const originalImageDataUrl = scratch.toDataURL('image/jpeg', 0.9);
@@ -639,6 +687,7 @@ export default function App() {
     setOccurrencesCount(0);
     consecutiveStreakRef.current.clear();
     lastConfirmedTsRef.current.clear();
+    lastConfirmedBBoxRef.current.clear();
   };
 
   const handleAcknowledgePause = () => {
@@ -707,7 +756,7 @@ export default function App() {
       await saveDetectionEvent(updatedEvt);
       setDetectionEvents((prev) => prev.map((e) => (e.id === updatedEvt.id ? updatedEvt : e)));
 
-      const learningFolder = LEARNING_FOLDERS[finalCategory] || 'OUTROS';
+      const learningFolder = LEARNING_FOLDERS[finalCategory] || 'NORMAL';
       const sample: LearningSample = {
         id: `ls_${target.id}`,
         eventId: target.id,
@@ -821,6 +870,73 @@ export default function App() {
     }
   };
 
+  // Importa uma foto da Central de Validação diretamente para o Dataset do Laboratório de IA
+  const handleImportValidationEventToLab = async (ev: DetectionEvent): Promise<LabImage> => {
+    const targetCatName = ev.validatedCategory || ev.predictedCategory;
+    const cat = CATEGORY_BY_NAME[targetCatName] || CATEGORY_BY_ID[3];
+    const isNormal = !cat.isDefect;
+    const bbox = ev.correctedBBoxNorm ?? ev.bboxNorm;
+    const created: LabImage = {
+      id: `val_lab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      filename: `validacao_${cat.name.toLowerCase()}_${ev.id.slice(-6)}.jpg`,
+      dataUrl: ev.originalImageDataUrl,
+      categoryId: cat.id,
+      isNormal,
+      source: 'camera',
+      width: settingsRef.current.cameraWidth || 1280,
+      height: settingsRef.current.cameraHeight || 720,
+      dhash: ev.dhash,
+      split: 'unassigned',
+      annotations:
+        !isNormal && bbox
+          ? [
+              {
+                id: `box_${Date.now()}`,
+                categoryId: cat.id,
+                xCenter: bbox.xCenter,
+                yCenter: bbox.yCenter,
+                width: bbox.width,
+                height: bbox.height,
+              },
+            ]
+          : [],
+      createdAt: new Date().toISOString(),
+    };
+    await saveImage(created);
+    setImages((prev) => [created, ...prev]);
+    return created;
+  };
+
+  // Limpa integralmente todos os dados da IA (imagens, validações, treinamentos, modelos, ocorrências)
+  const handleClearAIDatabase = async () => {
+    setInspectionActive(false);
+    consecutiveStreakRef.current.clear();
+    lastConfirmedTsRef.current.clear();
+    lastConfirmedBBoxRef.current.clear();
+    framesAnalyzedRef.current = 0;
+
+    await clearAllAIDatabaseData();
+
+    setImages([]);
+    setModels([]);
+    setOccurrences([]);
+    setDetectionEvents([]);
+    setLearningSamples([]);
+    setGenerations([]);
+    setTrainingRuns([]);
+    setObserverSnapshot(null);
+    setActiveFeedbackEvent(null);
+    setFocusedValidationEventId(null);
+    setLatestDetections([]);
+    setPauseBannerActive(false);
+    setLastPauseCode('000');
+    setFramesAnalyzed(0);
+    setDefectsFound(0);
+    setOccurrencesCount(0);
+    setInspectionNotice(null);
+    setLiveTrainingProgress({active: false, epoch: 0, totalEpochs: 0, history: []});
+  };
+
   // 8 seções oficiais da v0.2.0 + Desktop Windows
   const sidebarItems: Array<{
     id: ActiveTab;
@@ -891,11 +1007,11 @@ export default function App() {
         <div className="flex items-center shrink-0">
           <a
             href="/api/desktop/download"
-            download="VISION_FABRIC_AI_v2.1.0_Windows.zip"
+            download="VISION_FABRIC_AI_v2.2.0_Windows.zip"
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-slate-950 bg-cyan-400 hover:bg-cyan-300 rounded transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            Baixar Desktop v2.1.0 .ZIP
+            Baixar Desktop v2.2.0 .ZIP
           </a>
         </div>
       </header>
@@ -903,7 +1019,7 @@ export default function App() {
       {/* Faixa de telemetria industrial (indicadores reais sem pílulas) */}
       <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-2 bg-[#080D17] border-b border-[#172235] text-xs">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="font-mono text-cyan-400 font-semibold">v2.1.0</span>
+          <span className="font-mono text-cyan-400 font-semibold">v2.2.0 · 2 Classes</span>
           <span className="text-slate-700" aria-hidden="true">·</span>
           <span className={cameraConnected ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
             {cameraConnected ? 'Câmera: Conectada' : 'Câmera: Desconectada'}
@@ -952,7 +1068,7 @@ export default function App() {
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         <aside className="lg:w-56 shrink-0 bg-[#080D17] border-b lg:border-b-0 lg:border-r border-[#172235] p-2.5 flex lg:flex-col gap-1 overflow-x-auto">
           <div className="hidden lg:block px-2.5 py-1.5 text-[11px] font-medium text-slate-500">
-            Módulos · v2.1.0
+            Módulos · v2.2.0
           </div>
           {sidebarItems.map((item) => {
             const Icon = item.icon;
@@ -1051,6 +1167,7 @@ export default function App() {
           {activeTab === 'ai_lab' && (
             <AILabWorkspace
               images={images}
+              detectionEvents={detectionEvents}
               learningSamples={learningSamples}
               models={models}
               generations={generations}
@@ -1060,6 +1177,8 @@ export default function App() {
               onAddImages={handleAddImages}
               onUpdateImage={handleUpdateImage}
               onDeleteImage={handleDeleteImage}
+              onImportValidationEventToLab={handleImportValidationEventToLab}
+              onClearAIDatabase={handleClearAIDatabase}
               onTrainingStateChange={(active) => {
                 setLiveTrainingProgress((prev) =>
                   active

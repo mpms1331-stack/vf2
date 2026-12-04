@@ -24,6 +24,8 @@ import cv2
 import numpy as np
 
 from config.constants import (
+    ACTIVE_CATEGORY_IDS,
+    ACTIVE_CATEGORY_NAMES,
     CAPTURED_DIR,
     CATEGORY_BY_ID,
     CATEGORY_BY_NAME,
@@ -107,12 +109,28 @@ class DatasetManager:
         """
         records: List[Dict] = []
 
-        # 1. Imagens do Laboratório de IA (preservadas integralmente)
+        # 1. Imagens do Laboratório de IA (filtra estritamente para classes ativas v2.2.0: Normal, Rasgo, Deformação)
         for img in self.db.get_images():
+            if img["category_id"] not in ACTIVE_CATEGORY_IDS:
+                continue
             if not Path(img["filepath"]).exists():
                 continue
             if img["is_normal"] == 1 or img["annotation_count"] > 0:
-                boxes = [] if img["is_normal"] == 1 else self.db.get_annotations(img["id"])
+                raw_boxes = [] if img["is_normal"] == 1 else self.db.get_annotations(img["id"])
+                valid_boxes = [
+                    {
+                        "yolo_class_id": b["yolo_class_id"],
+                        "x_center": b["x_center"],
+                        "y_center": b["y_center"],
+                        "width": b["width"],
+                        "height": b["height"],
+                    }
+                    for b in raw_boxes
+                    if b.get("category_id") in ACTIVE_CATEGORY_IDS
+                    and b.get("yolo_class_id") in YOLO_DEFECT_CLASSES
+                ]
+                if img["is_normal"] == 0 and not valid_boxes:
+                    continue
                 records.append(
                     {
                         "uid": f"lab_{img['id']}",
@@ -120,27 +138,19 @@ class DatasetManager:
                         "db_id": img["id"],
                         "filepath": img["filepath"],
                         "category_id": img["category_id"],
-                        "category_name": img["category_name"],
+                        "category_name": CATEGORY_BY_ID[img["category_id"]]["name"],
                         "is_normal": bool(img["is_normal"]),
                         "dhash": img.get("dhash", ""),
-                        "boxes": [
-                            {
-                                "yolo_class_id": b["yolo_class_id"],
-                                "x_center": b["x_center"],
-                                "y_center": b["y_center"],
-                                "width": b["width"],
-                                "height": b["height"],
-                            }
-                            for b in boxes
-                            if b.get("yolo_class_id") is not None
-                        ],
+                        "boxes": valid_boxes,
                     }
                 )
 
-        # 2. Amostras validadas/corrigidas pelo operador (Human-in-the-Loop)
+        # 2. Amostras validadas/corrigidas pelo operador (Human-in-the-Loop, somente classes oficiais v2.2.0)
         if include_learning_samples:
             for sample in self.db.get_learning_samples():
                 if sample["validation_result"] not in ("approved", "corrected", "rejected"):
+                    continue
+                if sample["validated_category"] not in ACTIVE_CATEGORY_NAMES:
                     continue
                 img_path = Path(sample["original_image_path"])
                 if not img_path.exists():
@@ -359,15 +369,16 @@ class DatasetManager:
         }
 
     def _write_data_yaml(self) -> Path:
-        """Gera arquivo dataset/data.yaml com os caminhos locais e nomes das classes."""
+        """Gera arquivo dataset/data.yaml no padrão v2.2.0 (nc=2: 0=Rasgo, 1=Deformação)."""
         yaml_path = DATASET_DIR / "data.yaml"
         lines = [
-            "# Configuração oficial do dataset YOLO — VISION FABRIC AI",
+            "# Configuração oficial do dataset YOLO — VISION FABRIC AI v2.2.0 (Two-Class Inspection)",
             f"path: {DATASET_DIR.resolve().as_posix()}",
             "train: images/train",
             "val: images/val",
             "test: images/test",
             "",
+            f"nc: {len(YOLO_DEFECT_CLASSES)}",
             "names:",
         ]
         for class_id in sorted(YOLO_DEFECT_CLASSES.keys()):

@@ -145,18 +145,22 @@ class DefectDetector:
                     conf = float(box.conf[0].item())
                     x1, y1, x2, y2 = [int(round(v)) for v in box.xyxy[0].tolist()]
 
-                    if cls_id in CATEGORY_BY_YOLO_ID:
+                    # v2.2.0: resolve estritamente para Rasgo ou Deformação, ignorando classes legadas
+                    raw_name = str(names_map.get(cls_id, "")).strip()
+                    if raw_name in CATEGORY_BY_NAME and CATEGORY_BY_NAME[raw_name]["is_defect"]:
+                        cat_name = raw_name
+                    elif len(names_map) <= 2 and cls_id in CATEGORY_BY_YOLO_ID:
                         cat_name = CATEGORY_BY_YOLO_ID[cls_id]["name"]
                     else:
-                        raw_name = str(names_map.get(cls_id, "Outro defeito"))
-                        cat_name = raw_name if raw_name in CATEGORY_BY_NAME else "Outro defeito"
+                        # Ignora classes antigas (Mancha, Risco, Furo, Outro defeito) se um modelo histórico for carregado
+                        continue
 
                     if conf > class_probs.get(cat_name, 0.0):
                         class_probs[cat_name] = conf
 
                     detections.append(
                         {
-                            "class_id": cls_id,
+                            "class_id": CATEGORY_BY_NAME[cat_name]["yolo_class_id"],
                             "category_name": cat_name,
                             "confidence": conf,
                             "bbox": [x1 + offset_x, y1 + offset_y, x2 + offset_x, y2 + offset_y],
@@ -273,11 +277,17 @@ class InspectionController:
         # Calcula segunda maior confiança global para detecção de conflito entre classes
         global_second = sorted_dets[1]["confidence"] if len(sorted_dets) > 1 else None
 
+        now = time.monotonic()
+        frame_w = int(frame_bgr.shape[1]) if frame_bgr is not None and frame_bgr.ndim >= 2 else 640
+
         for cat in list(self._consecutive_streak.keys()):
             if cat not in best_by_category:
                 self._consecutive_streak[cat] = 0
+                # Libera bloqueio espacial após o defeito sair de cena
+                last_ts = self._last_confirmed_ts.get(cat, 0.0)
+                if (now - last_ts) >= cooldown_sec * 0.5:
+                    self._last_confirmed_bbox.pop(cat, None)
 
-        now = time.monotonic()
         confirmed_events: List[Dict[str, Any]] = []
 
         for cat, det in best_by_category.items():
@@ -287,12 +297,24 @@ class InspectionController:
             if streak >= required_consecutive:
                 last_ts = self._last_confirmed_ts.get(cat, 0.0)
                 last_box = self._last_confirmed_bbox.get(cat)
-                same_physical_region = (
-                    last_box is not None and _compute_bbox_iou(det["bbox"], last_box) >= 0.45
-                )
-                # Evita duplicar o mesmo defeito físico dentro do intervalo de cooldown (ou região sobreposta)
-                effective_cooldown = cooldown_sec * 1.5 if same_physical_region else cooldown_sec
-                if (now - last_ts) >= effective_cooldown:
+                same_physical_region = False
+                if last_box is not None:
+                    iou = _compute_bbox_iou(det["bbox"], last_box)
+                    cx1 = (last_box[0] + last_box[2]) * 0.5
+                    cy1 = (last_box[1] + last_box[3]) * 0.5
+                    cx2 = (det["bbox"][0] + det["bbox"][2]) * 0.5
+                    cy2 = (det["bbox"][1] + det["bbox"][3]) * 0.5
+                    dist = float(np.hypot(cx1 - cx2, cy1 - cy2))
+                    same_physical_region = iou >= 0.35 or dist < max(40.0, frame_w * 0.15)
+
+                # Enquanto o mesmo defeito permanecer visível na mesma região, renova o bloqueio sem duplicar
+                if same_physical_region:
+                    self._last_confirmed_ts[cat] = now
+                    self._last_confirmed_bbox[cat] = list(det["bbox"])
+                    self._consecutive_streak[cat] = 0
+                    continue
+
+                if (now - last_ts) >= cooldown_sec:
                     self._last_confirmed_ts[cat] = now
                     self._last_confirmed_bbox[cat] = list(det["bbox"])
                     self._consecutive_streak[cat] = 0

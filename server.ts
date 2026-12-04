@@ -62,7 +62,7 @@ async function startServer() {
       const files = collectDesktopFiles(DESKTOP_ROOT);
       res.json({
         project: 'VISION_FABRIC_AI',
-        version: '2.1.0',
+        version: '2.2.0',
         totalFiles: files.filter((f) => !f.path.endsWith('.gitkeep')).length,
         files,
       });
@@ -124,7 +124,7 @@ async function startServer() {
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader(
         'Content-Disposition',
-        'attachment; filename="VISION_FABRIC_AI_v2.1.0_Windows.zip"',
+        'attachment; filename="VISION_FABRIC_AI_v2.2.0_Windows.zip"',
       );
       res.send(buffer);
     } catch {

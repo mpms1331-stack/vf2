@@ -1,9 +1,10 @@
 """
-NEURAL OBSERVER (PySide6 — v2.1.0 Visual Upgrade)
+NEURAL OBSERVER (PySide6 — v2.2.0 Two-Class Inspection)
 
 Visualização clássica horizontal da rede neural (INPUT → HIDDEN LAYERS → OUTPUT)
 conectada às ativações reais extraídas via hooks PyTorch, com neurônios circulares,
 conexões finas, sinais luminosos animados, controles de pausa/efeitos visuais,
+saída exclusiva para 3 classes (000 Normal, 001 Rasgo, 002 Deformação),
 telemetria industrial completa e modo de treinamento preservado.
 """
 
@@ -38,12 +39,8 @@ from core.neural_observer import LayerDescriptor, NeuralObserverSnapshot
 
 OFFICIAL_OUTPUT_CLASSES: List[Tuple[str, str, str, str]] = [
     ("000", "000 — Normal", "Normal", "#10B981"),
-    ("001", "001 — Mancha", "Mancha", "#F59E0B"),
-    ("002", "002 — Rasgo", "Rasgo", "#EF4444"),
-    ("003", "003 — Risco", "Risco", "#38BDF8"),
-    ("004", "004 — Furo", "Furo", "#EC4899"),
-    ("005", "005 — Deformação", "Deformação", "#A855F7"),
-    ("999", "999 — Outros", "Outro defeito", "#FB923C"),
+    ("001", "001 — Rasgo", "Rasgo", "#EF4444"),
+    ("002", "002 — Deformação", "Deformação", "#A855F7"),
 ]
 
 
@@ -52,7 +49,7 @@ class ClassicNeuralNetworkWidget(QWidget):
     Visualização clássica horizontal da rede neural (INPUT → HIDDEN LAYERS → OUTPUT):
     - Neurônios circulares com luminosidade guiada pelas ativações reais de hooks PyTorch.
     - Conexões finas e sinais luminosos suaves percorrendo as camadas durante a inferência.
-    - Todas as 7 classes oficiais na camada de saída (000..999) destacando a predição efetiva.
+    - Exclusivamente as 3 classes oficiais v2.2.0 na camada de saída (000 Normal, 001 Rasgo, 002 Deformação).
     - Honestidade técnica explícita: canais convolucionais YOLO agrupados em estágios representativos.
     """
 
@@ -181,7 +178,7 @@ class ClassicNeuralNetworkWidget(QWidget):
             ("ENTRADA", "RGB / ROI", in_nodes),
             ("BACKBONE", "Convoluções YOLO", bb_nodes),
             ("NECK / HEAD", "Extração Semântica", nk_nodes),
-            ("SAÍDA", "7 Classes Oficiais", out_nodes),
+            ("SAÍDA", "3 Classes Oficiais", out_nodes),
         ]
 
         active_stage = int(min(3, self._wave_progress * 4)) if (self._visual_effects and self._has_real_snapshot) else -1
@@ -375,7 +372,7 @@ class MetricEvolutionChart(QWidget):
 
 
 class NeuralObserverWidget(QWidget):
-    """Tela completa do NEURAL OBSERVER v2.1.0 com rede neural clássica animada, telemetria completa e modo de treinamento."""
+    """Tela completa do NEURAL OBSERVER v2.2.0 com rede neural clássica animada (3 classes), telemetria completa e modo de treinamento."""
 
     observer_toggled = Signal(bool)
     sampling_changed = Signal(int)
@@ -397,7 +394,7 @@ class NeuralObserverWidget(QWidget):
         # Cabeçalho + controles de animação, efeitos visuais e hooks
         header = QHBoxLayout()
         title_box = QVBoxLayout()
-        title = QLabel("NEURAL OBSERVER — Visualização da Rede Neural (v2.1.0)")
+        title = QLabel("NEURAL OBSERVER — Visualização da Rede Neural (v2.2.0)")
         title.setObjectName("SectionTitle")
         sub = QLabel(
             "Fluxo horizontal INPUT → HIDDEN LAYERS → OUTPUT conectado às ativações reais dos hooks PyTorch."
@@ -726,11 +723,11 @@ class NeuralObserverWidget(QWidget):
         # Camada de saída e confiança da detecção separada das ativações internas
         if snap.detections:
             best = max(snap.detections, key=lambda d: float(d.get("confidence", 0.0)))
-            best_name = str(best.get("category_name", "Outro defeito"))
+            best_name = str(best.get("category_name", "Normal"))
             best_conf = float(best.get("confidence", 0.0))
             matched_lbl = next(
                 (lbl for _c, lbl, sys_n, _col in OFFICIAL_OUTPUT_CLASSES if sys_n == best_name),
-                f"999 — {best_name}",
+                "000 — Normal",
             )
             self.lbl_predicted_cls.setText(f"Classificação: {matched_lbl}")
             self.lbl_det_conf.setText(f"Confiança da detecção: {best_conf * 100:.1f}%")

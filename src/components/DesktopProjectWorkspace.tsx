@@ -47,20 +47,20 @@ export const DesktopProjectWorkspace: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-100">
-            Código-Fonte Desktop Windows — VISION FABRIC AI v2.1.0 (Visual Upgrade)
+            Código-Fonte Desktop Windows — VISION FABRIC AI v2.2.0 (Two-Class Inspection)
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Aplicação nativa em Python 3.10+, PySide6, OpenCV, PyTorch, Ultralytics YOLO, SQLite e NumPy — atualizada com a nova visualização clássica animada da rede neural no Neural Observer.
+            Aplicação nativa em Python 3.10+, PySide6, OpenCV, PyTorch, Ultralytics YOLO (nc=2: Rasgo e Deformação), SQLite e NumPy — com Neural Observer de 3 saídas, fotos da Central de Validação no Laboratório de IA e limpeza segura de dados.
           </p>
         </div>
 
         <a
           href="/api/desktop/download"
-          download="VISION_FABRIC_AI_v2.1.0_Windows.zip"
+          download="VISION_FABRIC_AI_v2.2.0_Windows.zip"
           className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 rounded transition-colors whitespace-nowrap shrink-0"
         >
           <Download className="w-4 h-4" />
-          Baixar Projeto Windows v2.1.0 (.ZIP)
+          Baixar Projeto Windows v2.2.0 (.ZIP)
         </a>
       </div>
 

@@ -1,11 +1,14 @@
 import React, {useMemo, useRef, useState} from 'react';
 import {
+  AlertTriangle,
+  ArrowDownToLine,
   Camera,
   CheckCircle2,
   Cpu,
   Download,
   FolderArchive,
   Play,
+  ShieldCheck,
   Square,
   Trash2,
   Undo2,
@@ -15,6 +18,7 @@ import {
   AnnotationBox,
   CATEGORIES,
   CATEGORY_BY_ID,
+  DetectionEvent,
   EpochMetricPoint,
   LabImage,
   LearningSample,
@@ -34,15 +38,18 @@ import {
 
 interface AILabWorkspaceProps {
   images: LabImage[];
+  detectionEvents: DetectionEvent[];
   learningSamples: LearningSample[];
   models: TrainedLocalModel[];
   generations: ModelGeneration[];
-  initialSubTab?: 'dataset' | 'training';
+  initialSubTab?: 'dataset' | 'training' | 'validation_photos';
   cameraConnected: boolean;
   onCaptureCameraFrame: () => {dataUrl: string; width: number; height: number; dhash: string} | null;
   onAddImages: (newImages: LabImage[]) => Promise<void>;
   onUpdateImage: (updated: LabImage) => Promise<void>;
   onDeleteImage: (id: string) => Promise<void>;
+  onImportValidationEventToLab: (event: DetectionEvent) => Promise<LabImage>;
+  onClearAIDatabase: () => Promise<void>;
   onTrainingStateChange: (active: boolean) => void;
   onTrainingEpochProgress: (pt: EpochMetricPoint, totalEpochs: number) => void;
   onGenerationTrained: (bundle: TrainingBundleResult) => Promise<void>;
@@ -53,6 +60,7 @@ interface AILabWorkspaceProps {
 
 export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
   images,
+  detectionEvents,
   learningSamples,
   models,
   generations,
@@ -62,6 +70,8 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
   onAddImages,
   onUpdateImage,
   onDeleteImage,
+  onImportValidationEventToLab,
+  onClearAIDatabase,
   onTrainingStateChange,
   onTrainingEpochProgress,
   onGenerationTrained,
@@ -69,13 +79,18 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
   onDeleteModel,
   onGoToGenerations,
 }) => {
-  const [subTab, setSubTab] = useState<'dataset' | 'training'>(initialSubTab);
-  const [importCategoryId, setImportCategoryId] = useState<number>(2);
+  const [subTab, setSubTab] = useState<'dataset' | 'training' | 'validation_photos'>(initialSubTab);
+  const [importCategoryId, setImportCategoryId] = useState<number>(3);
   const [filterType, setFilterType] = useState<'all' | 'normal' | 'defect'>('all');
   const [filterCategoryId, setFilterCategoryId] = useState<number>(0);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
-  const [boxCategoryId, setBoxCategoryId] = useState<number>(2);
+  const [boxCategoryId, setBoxCategoryId] = useState<number>(3);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [valPhotoFilter, setValPhotoFilter] = useState<'all' | DetectionEvent['validationStatus']>('all');
+  const [selectedValEventId, setSelectedValEventId] = useState<string | null>(null);
+  const [importingEventId, setImportingEventId] = useState<string | null>(null);
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [clearingDb, setClearingDb] = useState(false);
 
   // Estado de desenho de caixa delimitadora manual
   const canvasBoxRef = useRef<HTMLDivElement | null>(null);
@@ -128,6 +143,55 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
     () => validateLabDatasetForTraining(images, learningSamples),
     [images, learningSamples],
   );
+
+  const filteredValEvents = useMemo(() => {
+    if (valPhotoFilter === 'all') return detectionEvents;
+    return detectionEvents.filter((ev) => ev.validationStatus === valPhotoFilter);
+  }, [detectionEvents, valPhotoFilter]);
+
+  const selectedValEvent = useMemo(() => {
+    if (selectedValEventId) {
+      const match =
+        filteredValEvents.find((ev) => ev.id === selectedValEventId) ||
+        detectionEvents.find((ev) => ev.id === selectedValEventId);
+      if (match) return match;
+    }
+    return filteredValEvents[0] || null;
+  }, [filteredValEvents, detectionEvents, selectedValEventId]);
+
+  const handleImportValEvent = async (ev: DetectionEvent) => {
+    if (importingEventId) return;
+    setImportingEventId(ev.id);
+    try {
+      const created = await onImportValidationEventToLab(ev);
+      setSelectedImageId(created.id);
+      setSubTab('dataset');
+      setStatusMessage(
+        `Foto da Central de Validação (${ev.validatedCategory || ev.predictedCategory}) enviada para o Dataset do Laboratório.`,
+      );
+    } finally {
+      setImportingEventId(null);
+    }
+  };
+
+  const handleConfirmClearDatabase = async () => {
+    if (clearingDb || isTraining) return;
+    setClearingDb(true);
+    try {
+      await onClearAIDatabase();
+      setSelectedImageId(null);
+      setSelectedValEventId(null);
+      setTrainProgress(null);
+      setLossHistory([]);
+      setTrainLogs([]);
+      setShowClearModal(false);
+      setStatusMessage(
+        'Base de dados da IA limpa com sucesso. Imagens, fotos de validação, treinamentos e modelos foram removidos.',
+      );
+    } finally {
+      setClearingDb(false);
+    }
+  };
 
   const handleFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -392,32 +456,56 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
         <div>
           <h1 className="text-xl font-semibold text-slate-100">Laboratório de Inteligência Artificial</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Coleta de imagens, anotação manual de defeitos, preparação YOLO (70/20/10) e treinamento local sem nuvem.
+            Coleta de imagens (000 Normal · 001 Rasgo · 002 Deformação), fotos da Central de Validação, preparação YOLO (nc=2) e treinamento local.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-[#0D121B] border border-slate-800 rounded-md">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1 p-1 bg-[#0D121B] border border-slate-800 rounded-md">
+            <button
+              type="button"
+              onClick={() => setSubTab('dataset')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                subTab === 'dataset'
+                  ? 'bg-slate-800 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              1. Imagens e Anotação ({images.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('training')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                subTab === 'training'
+                  ? 'bg-slate-800 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              2. Treinamento e Modelos ({models.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('validation_photos')}
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
+                subTab === 'validation_photos'
+                  ? 'bg-slate-800 text-cyan-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              3. Fotos da Validação ({detectionEvents.length})
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={() => setSubTab('dataset')}
-            className={`px-4 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-              subTab === 'dataset'
-                ? 'bg-slate-800 text-cyan-300'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
+            disabled={isTraining}
+            onClick={() => setShowClearModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-rose-950/70 hover:bg-rose-900/90 text-rose-200 border border-rose-700/70 rounded transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
           >
-            1. Imagens e Anotação ({images.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('training')}
-            className={`px-4 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
-              subTab === 'training'
-                ? 'bg-slate-800 text-cyan-300'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            2. Treinamento e Modelos ({models.length})
+            <Trash2 className="w-3.5 h-3.5" />
+            Limpar Dados
           </button>
         </div>
       </div>
@@ -562,7 +650,9 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
                             {img.filename}
                           </p>
                           <p className="text-[11px] text-slate-400 mt-0.5 flex items-center justify-between">
-                            <span style={{color: cat?.hexColor}}>{cat?.name}</span>
+                            <span style={{color: cat?.hexColor || '#94A3B8'}}>
+                              {cat?.name || 'Histórico (legado)'}
+                            </span>
                             <span className="font-mono tabular-nums">
                               {img.isNormal ? 'Normal' : `${img.annotations.length} cx`}
                             </span>
@@ -731,7 +821,7 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
             </div>
           </div>
         </div>
-      ) : (
+      ) : subTab === 'training' ? (
         /* Aba 2: Treinamento real e modelos salvos */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Painel de configuração de treinamento */}
@@ -986,6 +1076,228 @@ export const AILabWorkspace: React.FC<AILabWorkspaceProps> = ({
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      ) : (
+        /* Sub-aba 3: Fotos enviadas pela Central de Validação */
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-[#0D121B] border border-slate-800 rounded-md">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">
+                Fotos da Central de Validação ({filteredValEvents.length})
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Visualize todas as fotografias originais e recortes capturados na inspeção e enviados à Central de Validação. Importe qualquer imagem diretamente para o dataset do Laboratório.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-400">Status:</span>
+              <select
+                value={valPhotoFilter}
+                onChange={(e) =>
+                  setValPhotoFilter(e.target.value as 'all' | DetectionEvent['validationStatus'])
+                }
+                className="bg-[#080B10] border border-slate-700 rounded px-2.5 py-1.5 text-slate-200"
+              >
+                <option value="all">Todas ({detectionEvents.length})</option>
+                <option value="pending">Pendentes</option>
+                <option value="approved">Aprovadas</option>
+                <option value="corrected">Corrigidas</option>
+                <option value="rejected">Rejeitadas (Normal)</option>
+              </select>
+            </div>
+          </div>
+
+          {filteredValEvents.length === 0 ? (
+            <div className="p-12 text-center bg-[#0D121B] border border-dashed border-slate-800 rounded-md text-xs text-slate-500">
+              Nenhuma fotografia recebida da Central de Validação neste filtro ainda. Quando a IA detectar defeitos durante a inspeção, as fotos aparecerão automaticamente aqui.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Galeria de miniaturas */}
+              <div className="lg:col-span-5 bg-[#0D121B] border border-slate-800 rounded-md p-4">
+                <div className="grid grid-cols-2 gap-2.5 max-h-[560px] overflow-y-auto pr-1">
+                  {filteredValEvents.map((ev) => {
+                    const isSel = selectedValEvent?.id === ev.id;
+                    const displayClass = ev.validatedCategory || ev.predictedCategory;
+                    const statusBadge =
+                      ev.validationStatus === 'approved'
+                        ? {txt: 'APROVADA', cls: 'text-emerald-400'}
+                        : ev.validationStatus === 'corrected'
+                          ? {txt: 'CORRIGIDA', cls: 'text-cyan-400'}
+                          : ev.validationStatus === 'rejected'
+                            ? {txt: 'NORMAL', cls: 'text-rose-400'}
+                            : {txt: 'PENDENTE', cls: 'text-amber-400'};
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => setSelectedValEventId(ev.id)}
+                        className={`text-left rounded overflow-hidden border transition-colors bg-[#080B10] ${
+                          isSel ? 'border-cyan-400' : 'border-slate-800 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="aspect-[4/3] bg-black overflow-hidden">
+                          <img
+                            src={ev.originalImageDataUrl}
+                            alt={displayClass}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-2 space-y-0.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-mono font-semibold text-slate-100 truncate">
+                              [{ev.pauseCode}] {displayClass}
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-400">
+                              {(ev.confidence * 100).toFixed(0)}%
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] font-mono">
+                            <span className={statusBadge.cls}>{statusBadge.txt}</span>
+                            <span className="text-slate-500">
+                              {new Date(ev.timestamp).toLocaleTimeString('pt-BR')}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Detalhe da fotografia selecionada + ação de envio para Dataset do Laboratório */}
+              <div className="lg:col-span-7 bg-[#0D121B] border border-slate-800 rounded-md p-4 space-y-4">
+                {selectedValEvent && (
+                  <>
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-100">
+                          Previsto pela IA: {selectedValEvent.predictedCategory}
+                          {selectedValEvent.validatedCategory
+                            ? ` · Validado: ${selectedValEvent.validatedCategory}`
+                            : ''}
+                        </h3>
+                        <p className="text-xs font-mono text-slate-400 mt-0.5">
+                          Código {selectedValEvent.pauseCode} · Confiança{' '}
+                          {(selectedValEvent.confidence * 100).toFixed(1)}% · Modelo{' '}
+                          {selectedValEvent.modelVersion} ·{' '}
+                          {new Date(selectedValEvent.timestamp).toLocaleString('pt-BR')}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={importingEventId === selectedValEvent.id}
+                        onClick={() => handleImportValEvent(selectedValEvent)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 rounded transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <ArrowDownToLine className="w-3.5 h-3.5" />
+                        Enviar para Dataset do Laboratório
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                      <div className="md:col-span-8 space-y-1.5">
+                        <div className="text-[11px] text-slate-400">
+                          Fotografia Original Capturada
+                        </div>
+                        <div className="relative aspect-video bg-[#05070B] border border-slate-800 rounded overflow-hidden">
+                          <img
+                            src={selectedValEvent.originalImageDataUrl}
+                            alt="Fotografia original"
+                            className="w-full h-full object-fill"
+                          />
+                          {(selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm) && (
+                            <div
+                              style={{
+                                left: `${(((selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).xCenter) - ((selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).width) / 2) * 100}%`,
+                                top: `${(((selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).yCenter) - ((selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).height) / 2) * 100}%`,
+                                width: `${(selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).width * 100}%`,
+                                height: `${(selectedValEvent.correctedBBoxNorm ?? selectedValEvent.bboxNorm).height * 100}%`,
+                              }}
+                              className="absolute border-2 border-cyan-400 bg-cyan-400/10 pointer-events-none"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="md:col-span-4 space-y-1.5">
+                        <div className="text-[11px] text-slate-400">Recorte Ampliado</div>
+                        <div className="aspect-square bg-[#05070B] border border-slate-800 rounded overflow-hidden flex items-center justify-center">
+                          <img
+                            src={
+                              selectedValEvent.cropImageDataUrl ||
+                              selectedValEvent.originalImageDataUrl
+                            }
+                            alt="Recorte do defeito"
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {selectedValEvent.operatorNotes && (
+                      <div className="text-xs text-slate-300 bg-[#080B10] border border-slate-800 rounded px-3 py-2">
+                        <span className="text-slate-400">Observação do operador:</span>{' '}
+                        {selectedValEvent.operatorNotes}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modal de confirmação in-app para Limpar Dados (evita exclusão acidental) */}
+      {showClearModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-db-modal-title"
+        >
+          <div className="w-full max-w-md bg-[#0B111E] border border-rose-500/50 rounded-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <h2 id="clear-db-modal-title" className="text-sm font-semibold text-slate-100">
+                  Confirmar Limpeza da Base de Dados da IA
+                </h2>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  Esta ação removerá permanentemente todos os registros de treinamento e imagens armazenados:
+                </p>
+                <ul className="mt-2 space-y-1 text-xs text-slate-400 list-disc pl-4">
+                  <li>{images.length} imagem(ns) e anotações do Laboratório de IA</li>
+                  <li>{detectionEvents.length} foto(s) da Central de Validação</li>
+                  <li>{learningSamples.length} amostra(s) da Base de Aprendizagem</li>
+                  <li>{models.length} modelo(s), {generations.length} geração(ões) e histórico de ocorrências</li>
+                </ul>
+                <p className="text-[11px] text-slate-400 mt-2.5">
+                  As configurações de câmera, ROI e CLP serão preservadas. Esta operação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={clearingDb}
+                onClick={() => setShowClearModal(false)}
+                className="px-4 py-2 text-xs font-medium text-slate-200 bg-[#151D2C] hover:bg-[#1C273B] border border-slate-700 rounded"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={clearingDb}
+                onClick={handleConfirmClearDatabase}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded disabled:opacity-50"
+              >
+                {clearingDb ? 'Limpando...' : 'Sim, Limpar Tudo'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,18 +1,14 @@
 """
 Sistema de códigos de pausa e arquitetura preparada para integração futura com CLP.
 
-Códigos oficiais:
+Códigos oficiais (v2.2.0 — Two-Class Inspection):
 000 - Operação normal
-001 - Mancha identificada
-002 - Rasgo identificado
-003 - Risco identificado
-004 - Furo identificado
-005 - Deformação identificada
-999 - Defeito não classificado
+001 - Rasgo identificado
+002 - Deformação identificada
 
-Na versão 0.1.0, o acionamento de pausa é SIMULADO em software (sem acionamento
-elétrico de motores ou relés), mantendo uma interface abstrata `PLCInterface`
-pronta para futuras implementações Modbus TCP, OPC-UA ou Siemens S7.
+O acionamento de pausa é SIMULADO em software (sem acionamento elétrico de
+motores ou relés), mantendo uma interface abstrata `PLCInterface` pronta para
+futuras implementações Modbus TCP, OPC-UA ou Siemens S7.
 """
 
 from __future__ import annotations
@@ -99,7 +95,7 @@ class PauseSystem:
         cat = CATEGORY_BY_NAME.get(category_name)
         if cat:
             return cat["pause_code"], cat["pause_description"]
-        return "999", PAUSE_CODES["999"]
+        return "000", PAUSE_CODES["000"]
 
     def register_confirmed_defect(
         self,

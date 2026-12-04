@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import {CATEGORY_BY_ID, LabImage} from '../types';
+import {ACTIVE_CATEGORY_IDS, CATEGORY_BY_ID, LabImage} from '../types';
 
 /**
  * Calcula hash perceptual dHash (64 bits em hex) a partir de um elemento de imagem ou canvas.
@@ -76,7 +76,14 @@ export function assignYoloSplits(images: LabImage[]): {
   val: LabImage[];
   test: LabImage[];
 } {
-  const eligible = images.filter((img) => img.isNormal || img.annotations.length > 0);
+  const eligible = images.filter((img) => {
+    if (!ACTIVE_CATEGORY_IDS.has(img.categoryId)) return false;
+    if (img.isNormal) return true;
+    return img.annotations.some((box) => {
+      const cat = CATEGORY_BY_ID[box.categoryId];
+      return Boolean(cat && cat.yoloClassId !== null);
+    });
+  });
   const byCategory = new Map<number, LabImage[]>();
   for (const img of eligible) {
     const list = byCategory.get(img.categoryId) || [];
@@ -185,19 +192,16 @@ export async function buildYoloDatasetZip(images: LabImage[]): Promise<{
   addSplit('test', test);
 
   const dataYaml = [
-    '# Configuração oficial do dataset YOLO — VISION FABRIC AI v0.1.0',
+    '# Configuração oficial do dataset YOLO — VISION FABRIC AI v2.2.0 (Two-Class Inspection)',
     'path: ./dataset',
     'train: images/train',
     'val: images/val',
     'test: images/test',
     '',
+    'nc: 2',
     'names:',
-    '  0: Mancha',
-    '  1: Rasgo',
-    '  2: Furo',
-    '  3: Risco',
-    '  4: Deformação',
-    '  5: Outro defeito',
+    '  0: Rasgo',
+    '  1: Deformação',
     '',
   ].join('\n');
 
